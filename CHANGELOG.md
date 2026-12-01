@@ -3,6 +3,12 @@
 All notable changes to doi-mcp. Every change to `main` is a release, written by `npm run ship`
 ([Semantic Versioning](https://semver.org/), [Conventional Commits](https://www.conventionalcommits.org/)).
 
+## [7.0.1] - 2026-12-01
+
+- **test:** cover scoring edges, DOI fallback and malformed upstream records
+
+Tests only: no change to what the server verifies or returns.
+
 ## [7.0.0] - 2026-10-28
 
 - **feat!:** remove DBLP and retry rate-limited Semantic Scholar requests
