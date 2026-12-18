@@ -73,13 +73,22 @@ To add one: create the file, add it to the `adapters` object in `databases/index
 
 ### Scoring (`scoring.ts`, thresholds in `types.ts`)
 
-- Title: +3 if the result title contains the first 30 chars of the query title (case-insensitive substring)
+- Title (`compareTitles`, on titles normalized by `normalizeTitle`: markup and accents stripped, lowercased, punctuation and whitespace collapsed to single spaces):
+  - `exact` (+3, `EXACT_TITLE_POINTS`): the normalized titles are equal
+  - `partial` (+2, `PARTIAL_TITLE_POINTS`): the result title contains the first 30 chars of the query title (a missing subtitle, a truncated title)
+  - `related` (no points, never a match): the result is a work about another work. Its title starts with a marker from `MARKERS` that the query title does not start with ("Correction to:", "Erratum", "Comment on", "Reply to", "Retracted:", "Review of", ...), or a marker comes before the contained query title ("Faculty Opinions recommendation of X"), or the query title is followed by nothing but a marker ("X: Erratum"). A query that carries the same marker ("Erratum: X") matches the erratum normally.
 - Year: +3 exact, +1 within ±1
 - Authors: +2 per query author whose last whitespace-separated token appears in any result author
 - `MATCH_THRESHOLD=3` (verified), `HIGH_CONFIDENCE_THRESHOLD=5`, `EARLY_EXIT_THRESHOLD=8`
-- `findBestMatch` skips any candidate without a title or author match (`hasIdentityMatch`). Without this, a year match alone (+3) reached the threshold and fabricated citations verified against unrelated papers from the same year.
+- High confidence needs more than the score: a `partial` title with no author match is never high, so a partial title plus the year (2 + 3) stays medium. A partial title alone (2) does not verify.
+- `findBestMatch` skips any candidate without a title or author match (`hasIdentityMatch`). Without this, a year match alone (+3) reached the threshold and fabricated citations verified against unrelated papers from the same year. A `related` candidate is skipped even when its authors match: corrections and replies share the paper's authors and year.
+- `findBestMatch` prefers an exact-title candidate over any other, then the higher score. On a tie the earlier candidate stays, unless its `type` (set by the CrossRef and OpenAlex adapters only) is a secondary one (`SECONDARY_TYPES`: peer-review, erratum, editorial...) and the later one's is not.
+- Ambiguous: when no candidate has the exact title and two or more `partial`-title candidates with different DOIs share the top score, `findBestMatch` returns no `match` and lists those tied candidates in `ambiguous`. A partial candidate that scores strictly higher than the others (it also matches authors or the year) is returned as the match, with confidence by the rule above. DOIs are compared case-insensitively and a DOI counts at the best score any database's record of it reached. `verifyCitation` and `batchVerifyCitations` answer `verified: false, ambiguous: true` with `candidates` (each with `doi` and `doiUrl`) and `errors`; it is never cached.
+- Before this (issue 3, fixed after 7.0.1), any title containing the query's first 30 chars scored +3, so "Faculty Opinions recommendation of X" with the right year verified as X with high confidence.
 
-The early exit only short-circuits `findBestMatch`'s loop over already-fetched results; all database queries still run to completion.
+`findVerifiedPapers` is a topic search and uses none of this: it returns each record under its own title and DOI.
+
+The early exit only short-circuits `findBestMatch`'s loop over already-fetched results, and only on an exact title (a later exact title would beat a partial one); all database queries still run to completion.
 
 ## Testing
 

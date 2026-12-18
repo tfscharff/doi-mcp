@@ -1,7 +1,7 @@
 // batchVerifyCitations tool - verify multiple citations in parallel
 
 import type { NormalizedPaper, BatchCitationInput } from '../types.js';
-import { MATCH_THRESHOLD, HIGH_CONFIDENCE_THRESHOLD } from '../types.js';
+import { MATCH_THRESHOLD } from '../types.js';
 import { searchMultipleSources } from '../databases/index.js';
 import { findBestMatch } from '../scoring.js';
 import { fetchWithRedirect } from '../http.js';
@@ -84,7 +84,25 @@ async function verifySingleCitation(citation: BatchCitationInput): Promise<any> 
     };
   }
 
-  const { match: bestMatch, score: bestScore } = findBestMatch(searchResults.results, citation);
+  const { match: bestMatch, score: bestScore, highConfidence, ambiguous } =
+    findBestMatch(searchResults.results, citation);
+
+  if (ambiguous.length > 0) {
+    return {
+      id: citationId,
+      verified: false,
+      ambiguous: true,
+      message: `Ambiguous: ${ambiguous.length} different publications have a title that contains the cited title and none matches it exactly`,
+      candidates: ambiguous.map(r => ({
+        title: r.title,
+        authors: r.authors,
+        year: r.year,
+        doi: r.doi,
+        doiUrl: `https://doi.org/${r.doi}`,
+      })),
+      errors,
+    };
+  }
 
   if (!bestMatch || bestScore < MATCH_THRESHOLD) {
     return {
@@ -103,7 +121,7 @@ async function verifySingleCitation(citation: BatchCitationInput): Promise<any> 
   return {
     id: citationId,
     verified: true,
-    confidence: bestScore >= HIGH_CONFIDENCE_THRESHOLD ? 'high' : 'medium',
+    confidence: highConfidence ? 'high' : 'medium',
     source: bestMatch.source,
     paper: {
       title: bestMatch.title,

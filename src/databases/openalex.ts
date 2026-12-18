@@ -17,6 +17,7 @@ interface OpenAlexWork {
   doi?: string;
   primary_location?: { source?: { display_name?: string } };
   abstract_inverted_index?: Record<string, number[]>;
+  type?: string;
 }
 
 interface OpenAlexResponse {
@@ -75,5 +76,6 @@ export function normalize(result: OpenAlexWork): NormalizedPaper {
     doi: result.doi?.replace('https://doi.org/', ''),
     journal: result.primary_location?.source?.display_name,
     abstract: result.abstract_inverted_index ? reconstructAbstract(result.abstract_inverted_index) : undefined,
+    type: result.type,
   };
 }

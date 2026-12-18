@@ -17,9 +17,9 @@ export function createServer() {
     });
     // Register Tools
     server.registerTool('verifyCitation', {
-        description: 'CRITICAL: Use this to verify ANY academic citation before mentioning it. Checks multiple databases (CrossRef, OpenAlex, PubMed, zbMATH, ERIC, HAL, INSPIRE-HEP, Semantic Scholar) if a paper exists. Only papers with a DOI count as verified; every verified result includes a doiUrl.',
+        description: 'CRITICAL: Use this to verify ANY academic citation before mentioning it. Checks multiple databases (CrossRef, OpenAlex, PubMed, zbMATH, ERIC, HAL, INSPIRE-HEP, Semantic Scholar) if a paper exists. Only papers with a DOI count as verified; every verified result includes a doiUrl. A correction, comment, reply, review or recommendation of a paper is never returned as the paper. When no publication has the cited title exactly and two or more different ones that contain it match equally well, the result is verified: false with ambiguous: true and a candidates list to choose from.',
         inputSchema: {
-            title: z.string().optional().describe('Paper title (partial matches accepted)'),
+            title: z.string().optional().describe('Paper title, as exact as possible (a title missing its subtitle still matches, but needs a year or an author to verify)'),
             authors: z.array(z.string()).optional().describe('Author names (last names sufficient)'),
             year: z.number().optional().describe('Publication year'),
             doi: z.string().optional().describe('DOI if known'),
@@ -34,7 +34,7 @@ export function createServer() {
         return verifyCitation(input);
     });
     server.registerTool('batchVerifyCitations', {
-        description: 'Verify multiple citations in a single call. More efficient than calling verifyCitation multiple times. Returns verification status for each citation.',
+        description: 'Verify multiple citations in a single call. More efficient than calling verifyCitation multiple times. Returns verification status for each citation, matched by the same rules: an entry with ambiguous: true is not verified and lists the candidates with their DOIs.',
         inputSchema: {
             citations: z.array(z.object({
                 id: z.string().optional().describe('Optional identifier to track this citation in results'),
@@ -125,6 +125,14 @@ Use when:
 3. **Check verification status** - Only cite if \`verified: true\`
 4. **Use appropriate database** - Choose PubMed for biomedical, zbMATH for mathematics, ERIC for education, HAL for humanities, INSPIRE-HEP for physics
 5. **Provide alternatives** - If verification fails, search for real papers instead
+
+## Reading verifyCitation Results
+
+- \`confidence: "high"\` - the title matches exactly (ignoring case and punctuation) with the year or an author, or an author and the year match
+- \`confidence: "medium"\` - a weaker match, such as a title that only begins like the cited one plus the year; check the returned title, authors and year against your citation
+- \`ambiguous: true\` (with \`verified: false\`) - no publication has the cited title exactly, and two or more different ones whose titles contain it match the citation equally well. Add the authors or the year if you left them out, since one candidate that matches them better than the rest is returned as the match. Do not cite any of them as is: pick the intended one from \`candidates\` and verify it again by its DOI or its exact title
+- Corrections, errata, comments, replies, reviews, retraction notices and recommendations of a paper are separate records and are never returned as the paper. To cite one of them, give its own title (for example "Erratum: ...")
+- \`errors\` on an unverified result names databases that failed; the paper may exist there
 
 ## Example Workflow
 

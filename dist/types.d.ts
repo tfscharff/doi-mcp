@@ -6,6 +6,7 @@ export interface NormalizedPaper {
     doi?: string;
     journal?: string;
     abstract?: string;
+    type?: string;
 }
 export type DoiPaper = NormalizedPaper & {
     doi: string;
@@ -57,6 +58,8 @@ export interface SearchInput {
     yearTo?: number;
     source?: string;
 }
+export declare const EXACT_TITLE_POINTS = 3;
+export declare const PARTIAL_TITLE_POINTS = 2;
 export declare const MATCH_THRESHOLD = 3;
 export declare const HIGH_CONFIDENCE_THRESHOLD = 5;
 export declare const EARLY_EXIT_THRESHOLD = 8;

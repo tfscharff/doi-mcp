@@ -15,6 +15,7 @@ interface OpenAlexWork {
         };
     };
     abstract_inverted_index?: Record<string, number[]>;
+    type?: string;
 }
 export declare function search(query: string, options?: {
     year?: number;

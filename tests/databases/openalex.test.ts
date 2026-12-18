@@ -94,6 +94,11 @@ describe('openalex adapter', () => {
       });
     });
 
+    it('carries the record type through', () => {
+      expect(normalize({ type: 'erratum' }).type).toBe('erratum');
+      expect(normalize({}).type).toBeUndefined();
+    });
+
     it('places repeated words at every position in the abstract', () => {
       const normalized = normalize({ abstract_inverted_index: { the: [0, 2], cat: [1], hat: [3] } });
 

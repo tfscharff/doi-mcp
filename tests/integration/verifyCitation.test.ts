@@ -233,6 +233,244 @@ describe('verifyCitation tool (scoring paths)', () => {
   });
 });
 
+describe('verifyCitation tool (related works and ambiguous titles)', () => {
+  const ALPHAFOLD = 'Highly accurate protein structure prediction with AlphaFold';
+  const y2021 = { 'date-parts': [[2021]] };
+  const recommendation = {
+    title: [`Faculty Opinions recommendation of ${ALPHAFOLD}.`],
+    published: y2021,
+    DOI: '10.3410/f.740477161.793587538',
+    type: 'peer-review',
+  };
+  const paper = {
+    title: [ALPHAFOLD],
+    author: [{ given: 'John', family: 'Jumper' }],
+    published: y2021,
+    DOI: '10.1038/s41586-021-03819-2',
+    type: 'journal-article',
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    cache.clear();
+  });
+
+  it('returns the AlphaFold paper, not the recommendation of it (issue 3)', async () => {
+    // Regression: the recommendation contains the title and shares the year, so it scored as
+    // a high-confidence match and, listed first, was returned as the paper
+    mockCrossRefOnly([recommendation, paper]);
+
+    const parsed = parse(await verifyCitation({ title: ALPHAFOLD, year: 2021 }));
+
+    expect(parsed).toMatchObject({
+      verified: true,
+      confidence: 'high',
+      doi: '10.1038/s41586-021-03819-2',
+      title: ALPHAFOLD,
+    });
+  });
+
+  it('does not verify the AlphaFold citation against the recommendation alone', async () => {
+    mockCrossRefOnly([recommendation]);
+
+    const parsed = parse(await verifyCitation({ title: ALPHAFOLD, year: 2021 }));
+
+    expect(parsed.verified).toBe(false);
+    expect(parsed.message).toContain('Could not confidently verify');
+    expect(parsed.possibleMatches).toEqual([
+      expect.objectContaining({ doi: '10.3410/f.740477161.793587538' }),
+    ]);
+    expect(cache.size()).toBe(0);
+  });
+
+  it.each([
+    'Recommendation of %s',
+    'Comment on %s',
+    'Correction to: %s',
+    'Author Correction: %s',
+    'Erratum: %s',
+    'Corrigendum to "%s"',
+    'Reply to %s',
+    'Response to %s',
+    'Retraction of %s',
+    'RETRACTED: %s',
+    'Editorial: %s',
+    'Review of %s',
+    '%s: Erratum',
+    '%s (Reply)',
+  ])('does not verify the paper against "%s", even with its authors and year', async (pattern) => {
+    mockCrossRefOnly([{ ...paper, title: [pattern.replace('%s', ALPHAFOLD)], DOI: '10.1/related' }]);
+
+    const parsed = parse(await verifyCitation({ title: ALPHAFOLD, authors: ['Jumper'], year: 2021 }));
+
+    expect(parsed.verified).toBe(false);
+    expect(parsed.ambiguous).toBeUndefined();
+  });
+
+  it('verifies an erratum when the erratum itself is cited', async () => {
+    mockCrossRefOnly([paper, { ...paper, title: [`Erratum: ${ALPHAFOLD}`], DOI: '10.1/erratum' }]);
+
+    const parsed = parse(await verifyCitation({ title: `Erratum: ${ALPHAFOLD}`, year: 2021 }));
+
+    expect(parsed).toMatchObject({ verified: true, confidence: 'high', doi: '10.1/erratum' });
+  });
+
+  it('verifies with high confidence despite casing, punctuation and a trailing full stop', async () => {
+    mockCrossRefOnly([{ ...paper, title: ['HIGHLY ACCURATE PROTEIN-STRUCTURE PREDICTION, WITH ALPHAFOLD.'] }]);
+
+    const parsed = parse(await verifyCitation({ title: ALPHAFOLD, year: 2021 }));
+
+    expect(parsed).toMatchObject({ verified: true, confidence: 'high', doi: '10.1038/s41586-021-03819-2' });
+  });
+
+  it('verifies a title cited without its subtitle, at medium confidence on title and year', async () => {
+    mockCrossRefOnly([{ title: ['Deep Learning: Methods and Applications'], published: y2021, DOI: '10.1/sub' }]);
+
+    const parsed = parse(await verifyCitation({ title: 'Deep learning', year: 2021 }));
+
+    expect(parsed).toMatchObject({ verified: true, confidence: 'medium', doi: '10.1/sub' });
+    expect(parsed.message).toContain('verify details match');
+  });
+
+  it('verifies a title the database truncated, with high confidence once an author matches', async () => {
+    mockCrossRefOnly([{
+      title: ['A Study of Graph Neural Networks for Molecular Property'],
+      author: [{ given: 'Jane', family: 'Smith' }],
+      published: { 'date-parts': [[2022]] },
+      DOI: '10.1/trunc',
+    }]);
+
+    const parsed = parse(await verifyCitation({
+      title: 'A Study of Graph Neural Networks for Molecular Property Prediction in Chemistry',
+      authors: ['Smith'],
+      year: 2021,
+    }));
+
+    expect(parsed).toMatchObject({ verified: true, confidence: 'high', doi: '10.1/trunc' });
+  });
+
+  it('does not verify a partial title match with nothing else to support it', async () => {
+    mockCrossRefOnly([{ title: ['Deep Learning: Methods and Applications'], DOI: '10.1/sub' }]);
+
+    const parsed = parse(await verifyCitation({ title: 'Deep learning' }));
+
+    expect(parsed.verified).toBe(false);
+    expect(parsed.possibleMatches).toEqual([expect.objectContaining({ doi: '10.1/sub' })]);
+  });
+
+  it('prefers a primary record over a peer review with the same title and year', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('crossref')) return ok({ message: { items: [{ ...paper, DOI: '10.1/review', type: 'peer-review' }] } });
+      if (url.includes('openalex')) {
+        return ok({ results: [{ title: ALPHAFOLD, publication_year: 2021, doi: 'https://doi.org/10.1/article', type: 'article' }] });
+      }
+      return ok({});
+    });
+
+    const parsed = parse(await verifyCitation({ title: ALPHAFOLD, year: 2021 }));
+
+    expect(parsed).toMatchObject({ verified: true, source: 'OpenAlex', doi: '10.1/article' });
+  });
+
+  it('answers ambiguous, not verified, when several DOIs contain the title and none is exact', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('crossref')) {
+        return ok({ message: { items: [
+          { title: [`${ALPHAFOLD}: a perspective`], author: [{ given: 'Ann', family: 'Other' }], published: y2021, DOI: '10.1/perspective' },
+          { title: [`Notes on ${ALPHAFOLD}`], published: y2021, DOI: '10.1/notes' },
+          { title: ['Something else'], published: y2021, DOI: '10.1/else' },
+        ] } });
+      }
+      if (url.includes('openalex')) return Promise.resolve({ ok: false, status: 503, statusText: 'Service Unavailable' });
+      return ok({});
+    });
+
+    const parsed = parse(await verifyCitation({ title: ALPHAFOLD, year: 2021 }));
+
+    expect(parsed).toEqual({
+      verified: false,
+      ambiguous: true,
+      message: expect.stringContaining('Ambiguous: 2 different publications'),
+      candidates: [
+        {
+          source: 'CrossRef',
+          title: `${ALPHAFOLD}: a perspective`,
+          authors: ['Ann Other'],
+          year: 2021,
+          doi: '10.1/perspective',
+          doiUrl: 'https://doi.org/10.1/perspective',
+        },
+        {
+          source: 'CrossRef',
+          title: `Notes on ${ALPHAFOLD}`,
+          year: 2021,
+          doi: '10.1/notes',
+          doiUrl: 'https://doi.org/10.1/notes',
+        },
+      ],
+      // A database that failed may hold the exact match
+      errors: [{ database: 'OpenAlex', code: 'API_ERROR', message: 'HTTP 503: Service Unavailable' }],
+    });
+    expect(cache.size()).toBe(0);
+  });
+
+  it('verifies the partial title that matches authors and year when a bare partial was also found', async () => {
+    // A paper cited without its subtitle, found next to a preprint with another DOI
+    mockCrossRefOnly([
+      { title: ['Deep learning: a preprint'], DOI: '10.48550/preprint' },
+      {
+        title: ['Deep Learning: Methods and Applications'],
+        author: [{ given: 'Jane', family: 'Smith' }],
+        published: y2021,
+        DOI: '10.1/paper',
+      },
+    ]);
+
+    const parsed = parse(await verifyCitation({ title: 'Deep learning', authors: ['Smith'], year: 2021 }));
+
+    expect(parsed).toMatchObject({ verified: true, confidence: 'high', doi: '10.1/paper' });
+    expect(parsed.ambiguous).toBeUndefined();
+  });
+
+  it('lists only the candidates tied at the top in an ambiguous answer', async () => {
+    mockCrossRefOnly([
+      { title: ['Deep learning for chemistry'], published: y2021, DOI: '10.1/a' },
+      { title: ['Deep learning in physics'], published: y2021, DOI: '10.1/b' },
+      { title: ['Deep learning in biology'], published: { 'date-parts': [[2010]] }, DOI: '10.1/lower' },
+    ]);
+
+    const parsed = parse(await verifyCitation({ title: 'Deep learning', year: 2021 }));
+
+    expect(parsed).toMatchObject({ verified: false, ambiguous: true });
+    expect(parsed.candidates.map((c: any) => c.doi)).toEqual(['10.1/a', '10.1/b']);
+  });
+
+  it('omits errors from an ambiguous answer when every database responded', async () => {
+    mockCrossRefOnly([
+      { title: ['Deep learning for chemistry'], DOI: '10.1/a' },
+      { title: ['Deep learning in physics'], DOI: '10.1/b' },
+    ]);
+
+    const parsed = parse(await verifyCitation({ title: 'Deep learning' }));
+
+    expect(parsed).toMatchObject({ verified: false, ambiguous: true });
+    expect(parsed.candidates.map((c: any) => c.doi)).toEqual(['10.1/a', '10.1/b']);
+    expect(parsed.errors).toBeUndefined();
+  });
+
+  it('is not ambiguous when one of the candidates has the cited title exactly', async () => {
+    mockCrossRefOnly([
+      { title: ['Deep learning for chemistry'], DOI: '10.1/a' },
+      { title: ['Deep learning in physics'], DOI: '10.1/b' },
+      { title: ['Deep Learning'], DOI: '10.1/exact' },
+    ]);
+
+    const parsed = parse(await verifyCitation({ title: 'Deep learning' }));
+
+    expect(parsed).toMatchObject({ verified: true, doi: '10.1/exact' });
+  });
+});
+
 describe('verifyCitation tool (DOI-only scope)', () => {
   beforeEach(() => {
     vi.resetAllMocks();
