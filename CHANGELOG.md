@@ -3,6 +3,19 @@
 All notable changes to doi-mcp. Every change to `main` is a release, written by `npm run ship`
 ([Semantic Versioning](https://semver.org/), [Conventional Commits](https://www.conventionalcommits.org/)).
 
+## [8.0.0] - 2026-12-18
+
+- **fix!:** do not verify a related work as the cited paper
+
+A title that merely contained the cited title used to score like the title itself, so with the right year a recommendation, correction, comment or reply about a paper could be verified as the paper with high confidence (issue 3: the AlphaFold paper returned a Faculty Opinions recommendation).
+
+- Titles are compared after normalising case, punctuation, accents and spacing. An exact title scores 3 and wins over any other candidate; a title that only contains the start of the cited one scores 2.
+- A record that is a work about another work (recommendation of, correction, erratum, corrigendum, comment, reply, response, retraction, editorial, review of and similar) is never matched, unless the citation itself carries the same marker.
+- When no candidate has the exact title and two or more candidates with different DOIs tie on the top score, verifyCitation and batchVerifyCitations answer verified: false, ambiguous: true with a candidates list.
+- CrossRef and OpenAlex record types break an equal-score tie in favour of a primary record.
+
+BREAKING CHANGE: a partial title with nothing else no longer verifies; a partial title plus the year is medium confidence instead of high unless an author also matches; related works are never matched, so a record retitled "Retracted: X" does not verify a citation of X; and both verify tools can return the new unverified ambiguous result.
+
 ## [7.0.1] - 2026-12-01
 
 - **test:** cover scoring edges, DOI fallback and malformed upstream records
