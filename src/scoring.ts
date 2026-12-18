@@ -170,8 +170,8 @@ export interface BestMatch<T> {
   match: T | null;
   score: number;
   highConfidence: boolean;
-  // Set instead of `match` when no candidate has the cited title exactly and several
-  // different DOIs contain it: nothing says which of them was meant
+  // Set instead of `match` when no candidate has the cited title exactly and two or more
+  // different DOIs that contain it share the top score: nothing says which of them was meant
   ambiguous: T[];
 }
 
@@ -180,14 +180,19 @@ export function findBestMatch<T extends NormalizedPaper>(
   filters: CitationInput
 ): BestMatch<T> {
   let best: { paper: T; candidate: CandidateScore } | null = null;
-  const partialByDoi = new Map<string, T>();
+  // Partial-title candidates by DOI, each at the best score any database's record of it reached
+  const partialByDoi = new Map<string, { paper: T; score: number }>();
 
   for (const paper of papers) {
     const candidate = scoreCandidate(paper, filters);
     if (!isIdentityMatch(candidate)) continue;
 
-    if (candidate.title === 'partial' && paper.doi && !partialByDoi.has(paper.doi.toLowerCase())) {
-      partialByDoi.set(paper.doi.toLowerCase(), paper);
+    if (candidate.title === 'partial' && paper.doi) {
+      const doi = paper.doi.toLowerCase();
+      const seen = partialByDoi.get(doi);
+      if (!seen || candidate.score > seen.score) {
+        partialByDoi.set(doi, { paper, score: candidate.score });
+      }
     }
 
     if (!best || beats(paper, candidate, best.paper, best.candidate)) {
@@ -203,8 +208,12 @@ export function findBestMatch<T extends NormalizedPaper>(
     return { match: null, score: 0, highConfidence: false, ambiguous: [] };
   }
 
-  if (best.candidate.title !== 'exact' && partialByDoi.size > 1) {
-    return { match: null, score: 0, highConfidence: false, ambiguous: [...partialByDoi.values()] };
+  if (best.candidate.title !== 'exact') {
+    const topScore = best.candidate.score;
+    const tied = [...partialByDoi.values()].filter(p => p.score === topScore).map(p => p.paper);
+    if (tied.length > 1) {
+      return { match: null, score: 0, highConfidence: false, ambiguous: tied };
+    }
   }
 
   return {

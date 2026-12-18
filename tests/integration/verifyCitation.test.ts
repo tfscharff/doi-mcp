@@ -414,6 +414,37 @@ describe('verifyCitation tool (related works and ambiguous titles)', () => {
     expect(cache.size()).toBe(0);
   });
 
+  it('verifies the partial title that matches authors and year when a bare partial was also found', async () => {
+    // A paper cited without its subtitle, found next to a preprint with another DOI
+    mockCrossRefOnly([
+      { title: ['Deep learning: a preprint'], DOI: '10.48550/preprint' },
+      {
+        title: ['Deep Learning: Methods and Applications'],
+        author: [{ given: 'Jane', family: 'Smith' }],
+        published: y2021,
+        DOI: '10.1/paper',
+      },
+    ]);
+
+    const parsed = parse(await verifyCitation({ title: 'Deep learning', authors: ['Smith'], year: 2021 }));
+
+    expect(parsed).toMatchObject({ verified: true, confidence: 'high', doi: '10.1/paper' });
+    expect(parsed.ambiguous).toBeUndefined();
+  });
+
+  it('lists only the candidates tied at the top in an ambiguous answer', async () => {
+    mockCrossRefOnly([
+      { title: ['Deep learning for chemistry'], published: y2021, DOI: '10.1/a' },
+      { title: ['Deep learning in physics'], published: y2021, DOI: '10.1/b' },
+      { title: ['Deep learning in biology'], published: { 'date-parts': [[2010]] }, DOI: '10.1/lower' },
+    ]);
+
+    const parsed = parse(await verifyCitation({ title: 'Deep learning', year: 2021 }));
+
+    expect(parsed).toMatchObject({ verified: false, ambiguous: true });
+    expect(parsed.candidates.map((c: any) => c.doi)).toEqual(['10.1/a', '10.1/b']);
+  });
+
   it('omits errors from an ambiguous answer when every database responded', async () => {
     mockCrossRefOnly([
       { title: ['Deep learning for chemistry'], DOI: '10.1/a' },

@@ -76,7 +76,7 @@ A candidate is only considered if it has a DOI **and** matches on title or at le
 
 **Related works are not the paper.** A record whose title marks it as a work about another one is never matched to the paper it is about, even when the authors and year agree: "Correction to: X", "Erratum: X", "Comment on X", "Reply to X", "Retracted: X", "Review of X", "Faculty Opinions recommendation of X", "X: Erratum" and the like. To verify one of these, cite it by its own title ("Erratum: X").
 
-**Exact titles win, and ties are not guessed.** A candidate with exactly the cited title is preferred over any other. If no candidate has it exactly and two or more different DOIs contain it, the citation is not verified: the answer is `ambiguous: true` with the candidates listed (see [verifyCitation](#verifycitation)).
+**Exact titles win, and ties are not guessed.** A candidate with exactly the cited title is preferred over any other. If no candidate has it exactly and two or more candidates with different DOIs whose titles contain it share the top score, the citation is not verified: the answer is `ambiguous: true` with those tied candidates listed (see [verifyCitation](#verifycitation)). When one of them scores strictly higher than the others, because it also matches the authors or the year, it is returned as the match.
 
 ### Limitations
 
@@ -104,7 +104,7 @@ All tools are read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempo
 - `verified`: true/false
 - If verified: `confidence` (`high`/`medium`), `source`, `doi`, `doiUrl`, `title`, `authors`, `year`, `journal`, `abstractFromArticle`, `message`
 - If not verified: a warning `message`, plus `possibleMatches` (each with a DOI) when there were near misses, and `errors` (`database`, `code`, `message`) for any database that failed, since it may have held the match
-- If ambiguous: `verified: false`, `ambiguous: true`, a `message`, `candidates` (each with `source`, `title`, `authors`, `year`, `doi`, `doiUrl`), and `errors` as above. Verify the intended candidate again by its DOI or exact title.
+- If ambiguous (no exact title, and two or more different DOIs whose titles contain the cited one tie on the top score): `verified: false`, `ambiguous: true`, a `message`, `candidates` (the tied ones, each with `source`, `title`, `authors`, `year`, `doi`, `doiUrl`), and `errors` as above. Verify the intended candidate again by its DOI or exact title.
 
 **Example ambiguous result:**
 ```json
@@ -155,7 +155,7 @@ Verify several citations in one call. Each citation takes the same fields as `ve
 **Input:**
 - `citations` (array): `{ id?, title?, authors?, year?, doi?, journal? }` objects
 
-**Returns:** `summary` (`total`, `verified`, `failed`) and a `results` array, one entry per citation, each with `id`, `verified`, and either `paper` (including `doiUrl`) or a `message`. Unverified entries also carry `errors` for any database that failed. An ambiguous entry has `verified: false`, `ambiguous: true` and `candidates` (each with `title`, `authors`, `year`, `doi`, `doiUrl`) and counts as failed in the summary.
+**Returns:** `summary` (`total`, `verified`, `failed`) and a `results` array, one entry per citation, each with `id`, `verified`, and either `paper` (including `doiUrl`) or a `message`. Unverified entries also carry `errors` for any database that failed. An ambiguous entry has `verified: false`, `ambiguous: true` and `candidates` (the tied ones, each with `title`, `authors`, `year`, `doi`, `doiUrl`) and counts as failed in the summary.
 
 ### findVerifiedPapers
 Search for real papers on a topic and return only papers with DOIs.

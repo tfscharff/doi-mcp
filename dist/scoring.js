@@ -130,13 +130,18 @@ export function hasIdentityMatch(result, filters) {
 }
 export function findBestMatch(papers, filters) {
     let best = null;
+    // Partial-title candidates by DOI, each at the best score any database's record of it reached
     const partialByDoi = new Map();
     for (const paper of papers) {
         const candidate = scoreCandidate(paper, filters);
         if (!isIdentityMatch(candidate))
             continue;
-        if (candidate.title === 'partial' && paper.doi && !partialByDoi.has(paper.doi.toLowerCase())) {
-            partialByDoi.set(paper.doi.toLowerCase(), paper);
+        if (candidate.title === 'partial' && paper.doi) {
+            const doi = paper.doi.toLowerCase();
+            const seen = partialByDoi.get(doi);
+            if (!seen || candidate.score > seen.score) {
+                partialByDoi.set(doi, { paper, score: candidate.score });
+            }
         }
         if (!best || beats(paper, candidate, best.paper, best.candidate)) {
             best = { paper, candidate };
@@ -149,8 +154,12 @@ export function findBestMatch(papers, filters) {
     if (!best) {
         return { match: null, score: 0, highConfidence: false, ambiguous: [] };
     }
-    if (best.candidate.title !== 'exact' && partialByDoi.size > 1) {
-        return { match: null, score: 0, highConfidence: false, ambiguous: [...partialByDoi.values()] };
+    if (best.candidate.title !== 'exact') {
+        const topScore = best.candidate.score;
+        const tied = [...partialByDoi.values()].filter(p => p.score === topScore).map(p => p.paper);
+        if (tied.length > 1) {
+            return { match: null, score: 0, highConfidence: false, ambiguous: tied };
+        }
     }
     return {
         match: best.paper,

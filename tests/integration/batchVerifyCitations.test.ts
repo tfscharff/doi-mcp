@@ -183,6 +183,22 @@ describe('batchVerifyCitations tool', () => {
     });
   });
 
+  it('verifies the partial title that matches authors and year when a bare partial was also found', async () => {
+    mockFetch.mockImplementation((url: string) => (url.includes('crossref')
+      ? ok({ message: { items: [
+        { title: ['Deep learning: a preprint'], DOI: '10.48550/preprint' },
+        { title: ['Deep Learning: Methods and Applications'], author: [{ given: 'Jane', family: 'Smith' }], published: { 'date-parts': [[2014]] }, DOI: '10.1/paper' },
+      ] } })
+      : ok({})));
+
+    const parsed = parse(await batchVerifyCitations({
+      citations: [{ id: 's', title: 'Deep learning', authors: ['Smith'], year: 2014 }],
+    }));
+
+    expect(parsed.results[0]).toMatchObject({ verified: true, confidence: 'high', paper: { doi: '10.1/paper' } });
+    expect(parsed.results[0].ambiguous).toBeUndefined();
+  });
+
   it('reports medium confidence for a partial title and a year', async () => {
     mockFetch.mockImplementation((url: string) => (url.includes('crossref')
       ? ok({ message: { items: [{ title: ['Deep Learning: Methods and Applications'], published: { 'date-parts': [[2014]] }, DOI: '10.1/sub' }] } })

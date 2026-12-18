@@ -473,20 +473,67 @@ describe('findBestMatch (exact titles and related works)', () => {
       .toMatchObject({ score: 7, highConfidence: true });
   });
 
-  it('is ambiguous when no title is exact and several DOIs contain the cited title', () => {
+  it('is ambiguous when no title is exact and two partial titles with different DOIs tie on the top score', () => {
     const papers = [
-      { source: 'A', title: 'Deep learning for chemistry', authors: ['Jane Smith'], year: 2015, doi: '10.1/a' },
+      { source: 'A', title: 'Deep learning for chemistry', year: 2015, doi: '10.1/a' },
       { source: 'B', title: 'Deep learning for chemistry', year: 2015, doi: '10.1/A' },
       { source: 'C', title: 'Deep learning in physics', year: 2015, doi: '10.1/c' },
       { source: 'D', title: 'Deep learning without a DOI', year: 2015 },
-      { source: 'E', title: 'Unrelated', authors: ['Jane Smith'], year: 2015, doi: '10.1/e' },
+      { source: 'E', title: 'Deep learning in biology', year: 2014, doi: '10.1/e' },
+      { source: 'F', title: 'Unrelated', authors: ['Jane Smith'], year: 2015, doi: '10.1/f' },
     ];
     const result = findBestMatch(papers, { title: 'Deep learning', authors: ['Smith'], year: 2015 });
     expect(result.match).toBeNull();
     expect(result.score).toBe(0);
     expect(result.highConfidence).toBe(false);
-    // One entry per DOI (compared case-insensitively); the author-only match is not a title candidate
+    // One entry per DOI (compared case-insensitively), and only the ones tied at the top:
+    // not the lower-scoring partial (E), nor the author-only match (F), which is no title candidate
     expect(result.ambiguous.map(p => p.source)).toEqual(['A', 'C']);
+  });
+
+  it('returns the partial title that also matches authors and year over a bare partial', () => {
+    const papers = [
+      { source: 'Preprint', title: 'Deep learning: a preprint', doi: '10.1/preprint' },
+      { source: 'Paper', title: 'Deep learning: methods and applications', authors: ['Jane Smith'], year: 2015, doi: '10.1/paper' },
+      { source: 'Other', title: 'Deep learning in physics', year: 2015, doi: '10.1/other' },
+    ];
+    const result = findBestMatch(papers, { title: 'Deep learning', authors: ['Smith'], year: 2015 });
+    expect(result.match?.source).toBe('Paper');
+    expect(result).toMatchObject({ score: 7, highConfidence: true, ambiguous: [] });
+  });
+
+  it('returns the partial title with the matching year over one without, at medium confidence', () => {
+    const papers = [
+      { source: 'OtherYear', title: 'Deep learning in physics', year: 2010, doi: '10.1/other' },
+      { source: 'Paper', title: 'Deep learning: methods and applications', year: 2015, doi: '10.1/paper' },
+    ];
+    const result = findBestMatch(papers, { title: 'Deep learning', year: 2015 });
+    expect(result.match?.source).toBe('Paper');
+    expect(result).toMatchObject({ score: 5, highConfidence: false, ambiguous: [] });
+  });
+
+  it('judges a DOI by the best score any database gives it', () => {
+    // 10.1/a ties with 10.1/b only through its second, fuller record
+    const papers = [
+      { source: 'A-bare', title: 'Deep learning for chemistry', doi: '10.1/a' },
+      { source: 'B', title: 'Deep learning in physics', year: 2015, doi: '10.1/b' },
+      { source: 'A-full', title: 'Deep learning for chemistry', year: 2015, doi: '10.1/a' },
+      { source: 'A-again', title: 'Deep learning for chemistry', year: 2015, doi: '10.1/a' },
+    ];
+    const result = findBestMatch(papers, { title: 'Deep learning', year: 2015 });
+    expect(result.match).toBeNull();
+    expect(result.ambiguous.map(p => p.source)).toEqual(['A-full', 'B']);
+  });
+
+  it('is not ambiguous when an author-only match outscores the tied partial titles', () => {
+    const papers = [
+      { source: 'A', title: 'Deep learning for chemistry', doi: '10.1/a' },
+      { source: 'B', title: 'Deep learning in physics', doi: '10.1/b' },
+      { source: 'Author', title: 'Differently worded', authors: ['Jane Smith'], year: 2015, doi: '10.1/c' },
+    ];
+    const result = findBestMatch(papers, { title: 'Deep learning', authors: ['Smith'], year: 2015 });
+    expect(result.match?.source).toBe('Author');
+    expect(result.ambiguous).toEqual([]);
   });
 
   it('is not ambiguous when the same DOI comes back from several databases', () => {
