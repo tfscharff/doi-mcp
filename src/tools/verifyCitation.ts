@@ -1,7 +1,7 @@
 // verifyCitation tool - verify a single academic citation
 
 import type { NormalizedPaper, CitationInput } from '../types.js';
-import { MATCH_THRESHOLD, HIGH_CONFIDENCE_THRESHOLD } from '../types.js';
+import { MATCH_THRESHOLD } from '../types.js';
 import { searchMultipleSources } from '../databases/index.js';
 import { findBestMatch } from '../scoring.js';
 import { fetchWithRedirect } from '../http.js';
@@ -107,7 +107,27 @@ export async function verifyCitation(input: CitationInput): Promise<{
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
     }
 
-    const { match: bestMatch, score: bestScore } = findBestMatch(searchResults.results, { title, authors, year, journal });
+    const { match: bestMatch, score: bestScore, highConfidence, ambiguous } =
+      findBestMatch(searchResults.results, { title, authors, year, journal });
+
+    if (ambiguous.length > 0) {
+      const result = {
+        verified: false,
+        ambiguous: true,
+        message: `⚠ Ambiguous: ${ambiguous.length} different publications have a title that contains the cited title and none matches it exactly, so none was verified. Check the candidates and verify the intended one by its DOI or its exact title`,
+        candidates: ambiguous.map(r => ({
+          source: r.source,
+          title: r.title,
+          authors: r.authors,
+          year: r.year,
+          doi: r.doi,
+          doiUrl: `https://doi.org/${r.doi}`,
+        })),
+        // A database that failed may hold the exact match
+        errors: searchResults.errors.length > 0 ? searchResults.errors : undefined,
+      };
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    }
 
     if (!bestMatch || bestScore < MATCH_THRESHOLD) {
       const result = {
@@ -129,7 +149,7 @@ export async function verifyCitation(input: CitationInput): Promise<{
 
     const result = {
       verified: true,
-      confidence: bestScore >= HIGH_CONFIDENCE_THRESHOLD ? 'high' : 'medium',
+      confidence: highConfidence ? 'high' : 'medium',
       source: bestMatch.source,
       doi: bestMatch.doi,
       doiUrl: `https://doi.org/${bestMatch.doi}`,
@@ -138,7 +158,7 @@ export async function verifyCitation(input: CitationInput): Promise<{
       year: bestMatch.year,
       journal: bestMatch.journal,
       abstractFromArticle: bestMatch.abstract,
-      message: bestScore >= HIGH_CONFIDENCE_THRESHOLD
+      message: highConfidence
         ? '✓ Citation verified with high confidence'
         : '✓ Citation found (verify details match)',
     };

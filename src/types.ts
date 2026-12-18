@@ -8,6 +8,8 @@ export interface NormalizedPaper {
   doi?: string;
   journal?: string;
   abstract?: string;
+  // Record type as the database reports it (CrossRef, OpenAlex); most adapters have none
+  type?: string;
 }
 
 // Project scope: only papers with a DOI can be returned or verified
@@ -69,6 +71,8 @@ export interface SearchInput {
 }
 
 // Scoring constants
+export const EXACT_TITLE_POINTS = 3;
+export const PARTIAL_TITLE_POINTS = 2;
 export const MATCH_THRESHOLD = 3;
 export const HIGH_CONFIDENCE_THRESHOLD = 5;
 export const EARLY_EXIT_THRESHOLD = 8;

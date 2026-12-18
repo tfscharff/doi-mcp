@@ -42,7 +42,7 @@ Large language models sometimes "hallucinate" academic citations - citing papers
 - **8 Database Search**: CrossRef, OpenAlex, PubMed, zbMATH, ERIC, HAL, INSPIRE-HEP, Semantic Scholar
 - **Verify Citations**: Check if a paper with specific details actually exists, one at a time or in batches
 - **Find Verified Papers**: Search for real papers on a topic and get only DOI-backed results
-- **Strict matching**: A candidate must match the citation's title or an author; a matching year alone never verifies anything
+- **Strict matching**: A candidate must match the citation's title or an author; a matching year alone never verifies anything, and a correction, comment, review or recommendation of a paper is never returned as the paper
 - **Parallel Processing**: All database queries run simultaneously
 - **Caching**: Repeated successful queries return instantly (5-minute TTL, 100 entries)
 - **Source Selection**: Search all databases or target specific sources
@@ -67,11 +67,16 @@ Each candidate returned by the databases is scored against the citation:
 
 | Match | Points |
 |---|---|
-| Title contains the first 30 characters of the cited title (case-insensitive) | +3 |
+| Title is the cited title (ignoring case, punctuation, accents, spacing and a trailing full stop) | +3 |
+| Title only contains the first 30 characters of the cited title (a missing subtitle, a truncated title) | +2 |
 | Exact year | +3 (±1 year: +1) |
 | Each cited author whose last name appears in the candidate's authors | +2 |
 
-A candidate is only considered if it has a DOI **and** matches on title or at least one author. A score of 3+ verifies the citation; 5+ is reported as high confidence.
+A candidate is only considered if it has a DOI **and** matches on title or at least one author. A score of 3+ verifies the citation; 5+ is reported as high confidence, except that a title that only contains the cited one needs a matching author as well as the year to be high.
+
+**Related works are not the paper.** A record whose title marks it as a work about another one is never matched to the paper it is about, even when the authors and year agree: "Correction to: X", "Erratum: X", "Comment on X", "Reply to X", "Retracted: X", "Review of X", "Faculty Opinions recommendation of X", "X: Erratum" and the like. To verify one of these, cite it by its own title ("Erratum: X").
+
+**Exact titles win, and ties are not guessed.** A candidate with exactly the cited title is preferred over any other. If no candidate has it exactly and two or more different DOIs contain it, the citation is not verified: the answer is `ambiguous: true` with the candidates listed (see [verifyCitation](#verifycitation)).
 
 ### Limitations
 
@@ -89,7 +94,7 @@ All tools are read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempo
 **Primary anti-hallucination tool** - Verifies a citation exists before it can be mentioned.
 
 **Input:**
-- `title` (string, optional): Paper title (partial matches accepted)
+- `title` (string, optional): Paper title, as exact as possible (a title missing its subtitle still matches, but needs a year or an author to verify)
 - `authors` (array, optional): Author names (last names sufficient)
 - `year` (number, optional): Publication year
 - `doi` (string, optional): DOI if known
@@ -99,6 +104,34 @@ All tools are read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempo
 - `verified`: true/false
 - If verified: `confidence` (`high`/`medium`), `source`, `doi`, `doiUrl`, `title`, `authors`, `year`, `journal`, `abstractFromArticle`, `message`
 - If not verified: a warning `message`, plus `possibleMatches` (each with a DOI) when there were near misses, and `errors` (`database`, `code`, `message`) for any database that failed, since it may have held the match
+- If ambiguous: `verified: false`, `ambiguous: true`, a `message`, `candidates` (each with `source`, `title`, `authors`, `year`, `doi`, `doiUrl`), and `errors` as above. Verify the intended candidate again by its DOI or exact title.
+
+**Example ambiguous result:**
+```json
+{
+  "verified": false,
+  "ambiguous": true,
+  "message": "⚠ Ambiguous: 2 different publications have a title that contains the cited title and none matches it exactly, so none was verified. Check the candidates and verify the intended one by its DOI or its exact title",
+  "candidates": [
+    {
+      "source": "CrossRef",
+      "title": "Deep learning for chemistry",
+      "authors": ["A. One"],
+      "year": 2021,
+      "doi": "10.1234/a",
+      "doiUrl": "https://doi.org/10.1234/a"
+    },
+    {
+      "source": "OpenAlex",
+      "title": "Deep learning in physics",
+      "authors": ["B. Two"],
+      "year": 2021,
+      "doi": "10.1234/b",
+      "doiUrl": "https://doi.org/10.1234/b"
+    }
+  ]
+}
+```
 
 **Example successful verification:**
 ```json
@@ -122,7 +155,7 @@ Verify several citations in one call. Each citation takes the same fields as `ve
 **Input:**
 - `citations` (array): `{ id?, title?, authors?, year?, doi?, journal? }` objects
 
-**Returns:** `summary` (`total`, `verified`, `failed`) and a `results` array, one entry per citation, each with `id`, `verified`, and either `paper` (including `doiUrl`) or a `message`. Unverified entries also carry `errors` for any database that failed.
+**Returns:** `summary` (`total`, `verified`, `failed`) and a `results` array, one entry per citation, each with `id`, `verified`, and either `paper` (including `doiUrl`) or a `message`. Unverified entries also carry `errors` for any database that failed. An ambiguous entry has `verified: false`, `ambiguous: true` and `candidates` (each with `title`, `authors`, `year`, `doi`, `doiUrl`) and counts as failed in the summary.
 
 ### findVerifiedPapers
 Search for real papers on a topic and return only papers with DOIs.

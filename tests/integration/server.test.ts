@@ -107,6 +107,16 @@ describe('resources', () => {
 
     expect(contents[0].mimeType).toBe('text/markdown');
     expect(contents[0].text).toContain('# Citation Verification Guidelines');
+    expect(contents[0].text).toContain('`ambiguous: true`');
+  });
+
+  it('says in the tool descriptions how related works and ambiguous titles are answered', async () => {
+    const { tools } = await client.listTools();
+    const byName = Object.fromEntries(tools.map(t => [t.name, t.description]));
+
+    expect(byName.verifyCitation).toContain('never returned as the paper');
+    expect(byName.verifyCitation).toContain('ambiguous: true');
+    expect(byName.batchVerifyCitations).toContain('ambiguous: true');
   });
 });
 

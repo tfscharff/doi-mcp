@@ -54,5 +54,6 @@ export function normalize(result) {
         doi: result.doi?.replace('https://doi.org/', ''),
         journal: result.primary_location?.source?.display_name,
         abstract: result.abstract_inverted_index ? reconstructAbstract(result.abstract_inverted_index) : undefined,
+        type: result.type,
     };
 }

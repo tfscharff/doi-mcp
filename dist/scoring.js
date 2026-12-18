@@ -1,12 +1,70 @@
 // Match scoring algorithm for citation verification
-import { EARLY_EXIT_THRESHOLD } from './types.js';
-function titleMatches(result, filters) {
-    if (!filters.title || !result.title)
-        return false;
-    const filterTitleLower = filters.title.toLowerCase();
-    // Use first 30 chars for fuzzy matching to handle slight variations
-    const matchLength = Math.min(30, filterTitleLower.length);
-    return result.title.toLowerCase().includes(filterTitleLower.substring(0, matchLength));
+import { EARLY_EXIT_THRESHOLD, HIGH_CONFIDENCE_THRESHOLD, EXACT_TITLE_POINTS, PARTIAL_TITLE_POINTS, } from './types.js';
+// Compared titles are lowercase words and digits separated by single spaces
+export function normalizeTitle(title) {
+    return title
+        .replace(/<[^>]*>/g, '')
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim();
+}
+// Phrases that mark a record as a work about another work. Written against normalized titles,
+// so "Author's reply" is "author s reply".
+const BYLINE = '(?:(?:author|authors|publisher|publishers)(?: s)? )?';
+const MARKERS = [
+    ['recommendation', 'recommendation of'],
+    ['comment', '(?:invited |editorial )?comment(?:s|ary|aries)?'],
+    ['correction', `${BYLINE}corrections?`],
+    ['erratum', 'errat(?:um|a)'],
+    ['corrigendum', 'corrigend(?:um|a)'],
+    ['addendum', 'addend(?:um|a)'],
+    ['reply', `(?:in )?${BYLINE}repl(?:y|ies)`],
+    ['response', '(?:in )?response to|(?:author|authors)(?: s)? response'],
+    ['retraction', '(?:notice of )?retraction|retracted|withdrawn'],
+    ['concern', 'expression of concern'],
+    ['editorial', 'editorial'],
+    ['review', 'book reviews?|review of'],
+    ['discussion', 'discussion (?:of|on)'],
+    ['letter', 'letter to the editor'],
+];
+const START_MARKERS = MARKERS.map(([family, pattern]) => [family, new RegExp(`^(?:an? |the )?(?:${pattern})\\b`)]);
+const ANY_MARKER = new RegExp(`\\b(?:${MARKERS.map(([, pattern]) => pattern).join('|')})\\b`);
+// What a related work appends to the title it is about: "X: Erratum", "X (Authors' reply)"
+const TAIL_MARKER = new RegExp(`^(?:an? |the )?${BYLINE}(?:repl(?:y|ies)|response|errat(?:um|a)|corrigend(?:um|a)|addend(?:um|a)|` +
+    'corrections?|comments?|commentary|retraction(?: notice| note)?|retracted(?: article)?|withdrawn|' +
+    'editorial|discussion)$');
+function startMarker(normalized) {
+    for (const [family, regex] of START_MARKERS) {
+        if (regex.test(normalized))
+            return family;
+    }
+    return null;
+}
+export function compareTitles(resultTitle, queryTitle) {
+    const result = normalizeTitle(resultTitle || '');
+    const query = normalizeTitle(queryTitle || '');
+    if (!result || !query)
+        return 'none';
+    if (result === query)
+        return 'exact';
+    // "Erratum: X" is not X, unless the erratum itself is what was cited
+    const marker = startMarker(result);
+    if (marker && marker !== startMarker(query))
+        return 'related';
+    // The first 30 chars allow for a subtitle, a truncated title or a differing ending
+    const index = result.indexOf(query.substring(0, 30));
+    if (index === -1)
+        return 'none';
+    // "Faculty Opinions recommendation of X": the cited title follows a marker
+    if (ANY_MARKER.test(result.substring(0, index)))
+        return 'related';
+    // "X: Erratum": the cited title is followed by nothing but a marker
+    if (result.startsWith(query, index) && TAIL_MARKER.test(result.substring(index + query.length).trim())) {
+        return 'related';
+    }
+    return 'partial';
 }
 function countAuthorMatches(result, filters) {
     if (!filters.authors?.length || !result.authors?.length)
@@ -17,11 +75,16 @@ function countAuthorMatches(result, filters) {
         return resultAuthorsLower.some(ra => ra.includes(lastName));
     }).length;
 }
-export function calculateMatchScore(result, filters) {
+function scoreCandidate(result, filters) {
+    const title = compareTitles(result.title, filters.title);
+    const authors = countAuthorMatches(result, filters);
     let score = 0;
-    // Title matching (3 points)
-    if (titleMatches(result, filters)) {
-        score += 3;
+    // Title matching (3 points exact, 2 points partial)
+    if (title === 'exact') {
+        score += EXACT_TITLE_POINTS;
+    }
+    else if (title === 'partial') {
+        score += PARTIAL_TITLE_POINTS;
     }
     // Year matching (3 points exact, 1 point within ±1 year)
     if (filters.year && result.year) {
@@ -33,28 +96,77 @@ export function calculateMatchScore(result, filters) {
         }
     }
     // Author matching (2 points per matched author)
-    score += 2 * countAuthorMatches(result, filters);
-    return score;
+    score += 2 * authors;
+    return { score, title, authors };
 }
-// A candidate must match on title or author to count; year alone identifies nothing
+// A candidate must match on title or author to count; year alone identifies nothing.
+// A related work (a correction to, comment on or review of the cited paper) never counts.
+function isIdentityMatch(candidate) {
+    if (candidate.title === 'related')
+        return false;
+    return candidate.title !== 'none' || candidate.authors > 0;
+}
+// A partial title and a year fit a paper's corrections and commentaries as well as the paper,
+// so they are not high confidence without an author
+function isHighConfidence(candidate) {
+    if (candidate.title === 'partial' && candidate.authors === 0)
+        return false;
+    return candidate.score >= HIGH_CONFIDENCE_THRESHOLD;
+}
+// Record types (CrossRef, OpenAlex) that are not a primary publication. Only a tie-breaker:
+// most databases report no type.
+const SECONDARY_TYPES = new Set([
+    'peer-review', 'erratum', 'editorial', 'letter', 'paratext', 'retraction', 'component',
+    'supplementary-materials',
+]);
+function isSecondaryType(paper) {
+    return !!paper.type && SECONDARY_TYPES.has(paper.type.toLowerCase());
+}
+export function calculateMatchScore(result, filters) {
+    return scoreCandidate(result, filters).score;
+}
 export function hasIdentityMatch(result, filters) {
-    return titleMatches(result, filters) || countAuthorMatches(result, filters) > 0;
+    return isIdentityMatch(scoreCandidate(result, filters));
 }
 export function findBestMatch(papers, filters) {
-    let bestMatch = null;
-    let bestScore = 0;
+    let best = null;
+    const partialByDoi = new Map();
     for (const paper of papers) {
-        if (!hasIdentityMatch(paper, filters))
+        const candidate = scoreCandidate(paper, filters);
+        if (!isIdentityMatch(candidate))
             continue;
-        const score = calculateMatchScore(paper, filters);
-        if (score > bestScore) {
-            bestScore = score;
-            bestMatch = paper;
-            // Early exit for high confidence match
-            if (bestScore >= EARLY_EXIT_THRESHOLD) {
+        if (candidate.title === 'partial' && paper.doi && !partialByDoi.has(paper.doi.toLowerCase())) {
+            partialByDoi.set(paper.doi.toLowerCase(), paper);
+        }
+        if (!best || beats(paper, candidate, best.paper, best.candidate)) {
+            best = { paper, candidate };
+            // Early exit for a high scoring match; only an exact title rules out a better candidate
+            if (candidate.title === 'exact' && candidate.score >= EARLY_EXIT_THRESHOLD) {
                 break;
             }
         }
     }
-    return { match: bestMatch, score: bestScore };
+    if (!best) {
+        return { match: null, score: 0, highConfidence: false, ambiguous: [] };
+    }
+    if (best.candidate.title !== 'exact' && partialByDoi.size > 1) {
+        return { match: null, score: 0, highConfidence: false, ambiguous: [...partialByDoi.values()] };
+    }
+    return {
+        match: best.paper,
+        score: best.candidate.score,
+        highConfidence: isHighConfidence(best.candidate),
+        ambiguous: [],
+    };
+}
+// An exact title wins over any other candidate, then the higher score; on a tie the earlier
+// candidate stays unless it is a secondary record type and the later one is not
+function beats(paper, candidate, bestPaper, best) {
+    const exact = candidate.title === 'exact';
+    const bestExact = best.title === 'exact';
+    if (exact !== bestExact)
+        return exact;
+    if (candidate.score !== best.score)
+        return candidate.score > best.score;
+    return isSecondaryType(bestPaper) && !isSecondaryType(paper);
 }

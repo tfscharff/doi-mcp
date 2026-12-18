@@ -33,5 +33,6 @@ export function normalize(result) {
         doi: result.DOI,
         journal: result['container-title']?.[0],
         abstract: result.abstract?.replace(/<[^>]*>/g, ''),
+        type: result.type,
     };
 }

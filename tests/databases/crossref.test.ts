@@ -96,6 +96,11 @@ describe('crossref adapter', () => {
       expect(normalized.abstract).toBe('This is the abstract.');
     });
 
+    it('carries the record type through', () => {
+      expect(normalize({ type: 'peer-review' }).type).toBe('peer-review');
+      expect(normalize({}).type).toBeUndefined();
+    });
+
     it('falls back to the issued date when published is missing', () => {
       expect(normalize({ issued: { 'date-parts': [[2024, 5]] } }).year).toBe(2024);
     });

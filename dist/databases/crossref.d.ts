@@ -15,6 +15,7 @@ interface CrossRefWork {
     DOI?: string;
     'container-title'?: string[];
     abstract?: string;
+    type?: string;
 }
 export declare function search(query: string, options?: {
     year?: number;

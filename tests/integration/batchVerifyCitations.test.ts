@@ -130,6 +130,69 @@ describe('batchVerifyCitations tool', () => {
     expect(parsed.results[0]).toMatchObject({ id: 'fake', verified: false, message: 'Could not confidently verify' });
   });
 
+  it('tells the paper, a related work and an ambiguous title apart', async () => {
+    const ALPHAFOLD = 'Highly accurate protein structure prediction with AlphaFold';
+    const y2021 = { 'date-parts': [[2021]] };
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('openalex')) return Promise.resolve({ ok: false, status: 503, statusText: 'Service Unavailable' });
+      if (!url.includes('crossref')) return ok({});
+      const query = decodeURIComponent(url);
+      if (query.includes('Only the recommendation')) {
+        return ok({ message: { items: [
+          { title: ['Faculty Opinions recommendation of Only the recommendation exists.'], published: y2021, DOI: '10.3410/f.1' },
+        ] } });
+      }
+      if (query.includes('Deep learning')) {
+        return ok({ message: { items: [
+          { title: ['Deep learning for chemistry'], author: [{ given: 'A', family: 'One' }], published: y2021, DOI: '10.1/a' },
+          { title: ['Deep learning in physics'], published: y2021, DOI: '10.1/b' },
+        ] } });
+      }
+      return ok({ message: { items: [
+        { title: [`Faculty Opinions recommendation of ${ALPHAFOLD}.`], published: y2021, DOI: '10.3410/f.740477161.793587538' },
+        { title: [`Erratum: ${ALPHAFOLD}`], published: y2021, DOI: '10.1/erratum' },
+        { title: [ALPHAFOLD], published: y2021, DOI: '10.1038/s41586-021-03819-2' },
+      ] } });
+    });
+
+    const parsed = parse(await batchVerifyCitations({
+      citations: [
+        { id: 'paper', title: ALPHAFOLD, year: 2021 },
+        { id: 'erratum', title: `Erratum: ${ALPHAFOLD}`, year: 2021 },
+        { id: 'related-only', title: 'Only the recommendation exists', year: 2021 },
+        { id: 'ambiguous', title: 'Deep learning', year: 2021 },
+      ],
+    }));
+
+    expect(parsed.summary).toEqual({ total: 4, verified: 2, failed: 2 });
+    const byId = Object.fromEntries(parsed.results.map((r: any) => [r.id, r]));
+    // Regression (issue 3): the recommendation, listed first, was returned as the paper
+    expect(byId.paper).toMatchObject({ verified: true, confidence: 'high', paper: { doi: '10.1038/s41586-021-03819-2' } });
+    expect(byId.erratum).toMatchObject({ verified: true, confidence: 'high', paper: { doi: '10.1/erratum' } });
+    expect(byId['related-only']).toMatchObject({ verified: false, message: 'Could not confidently verify' });
+    expect(byId.ambiguous).toEqual({
+      id: 'ambiguous',
+      verified: false,
+      ambiguous: true,
+      message: 'Ambiguous: 2 different publications have a title that contains the cited title and none matches it exactly',
+      candidates: [
+        { title: 'Deep learning for chemistry', authors: ['A One'], year: 2021, doi: '10.1/a', doiUrl: 'https://doi.org/10.1/a' },
+        { title: 'Deep learning in physics', year: 2021, doi: '10.1/b', doiUrl: 'https://doi.org/10.1/b' },
+      ],
+      errors: [{ database: 'OpenAlex', code: 'API_ERROR', message: 'HTTP 503: Service Unavailable' }],
+    });
+  });
+
+  it('reports medium confidence for a partial title and a year', async () => {
+    mockFetch.mockImplementation((url: string) => (url.includes('crossref')
+      ? ok({ message: { items: [{ title: ['Deep Learning: Methods and Applications'], published: { 'date-parts': [[2014]] }, DOI: '10.1/sub' }] } })
+      : ok({})));
+
+    const parsed = parse(await batchVerifyCitations({ citations: [{ id: 's', title: 'Deep learning', year: 2014 }] }));
+
+    expect(parsed.results[0]).toMatchObject({ verified: true, confidence: 'medium', paper: { doi: '10.1/sub' } });
+  });
+
   it('returns isError when the input is malformed', async () => {
     const result = await batchVerifyCitations({ citations: null as any });
 

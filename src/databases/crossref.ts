@@ -18,6 +18,7 @@ interface CrossRefWork {
   DOI?: string;
   'container-title'?: string[];
   abstract?: string;
+  type?: string;
 }
 
 interface CrossRefResponse {
@@ -56,5 +57,6 @@ export function normalize(result: CrossRefWork): NormalizedPaper {
     doi: result.DOI,
     journal: result['container-title']?.[0],
     abstract: result.abstract?.replace(/<[^>]*>/g, ''),
+    type: result.type,
   };
 }

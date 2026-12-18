@@ -129,6 +129,32 @@ describe('findVerifiedPapers tool (database errors)', () => {
   });
 });
 
+describe('findVerifiedPapers tool (related works)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    cache.clear();
+  });
+
+  it('lists a related work under its own title and DOI, never as the paper it is about', async () => {
+    // Issue 3 does not reach this tool: it searches by topic and scores nothing against a
+    // citation, so a recommendation of a paper is returned as what it is, next to the paper
+    const ALPHAFOLD = 'Highly accurate protein structure prediction with AlphaFold';
+    mockFetch.mockImplementation(() => ok({ message: { items: [
+      { title: [`Faculty Opinions recommendation of ${ALPHAFOLD}.`], DOI: '10.3410/f.740477161.793587538', type: 'peer-review' },
+      { title: [ALPHAFOLD], DOI: '10.1038/s41586-021-03819-2', type: 'journal-article' },
+    ] } }));
+
+    const parsed = parse(await findVerifiedPapers({ query: ALPHAFOLD, source: 'crossref' }));
+
+    expect(parsed.papers.map((p: any) => [p.title, p.doi])).toEqual([
+      [`Faculty Opinions recommendation of ${ALPHAFOLD}.`, '10.3410/f.740477161.793587538'],
+      [ALPHAFOLD, '10.1038/s41586-021-03819-2'],
+    ]);
+    // The record type is internal to matching and is not part of the output
+    expect(parsed.papers[0].type).toBeUndefined();
+  });
+});
+
 describe('findVerifiedPapers tool (DOI-only scope)', () => {
   beforeEach(() => {
     vi.resetAllMocks();
